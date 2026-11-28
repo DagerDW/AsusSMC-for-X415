@@ -1,0 +1,86 @@
+name: Build AsusSMC (X415)
+
+# Jalankan manual: tab Actions -> "Build AsusSMC (X415)" -> Run workflow
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout AsusSMC (fork kamu)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Tampilkan struktur repo (untuk debugging)
+        run: |
+          xcodebuild -version
+          find . -maxdepth 2 \( -name "*.xcodeproj" -o -name "*.xcworkspace" \)
+          ls -la
+
+      - name: Terapkan patch 0xC7 (Fn backlight naik di X415)
+        run: |
+          python3 - <<'EOF'
+          import pathlib, sys
+
+          files = list(pathlib.Path('.').rglob('AsusSMC.cpp'))
+          if not files:
+              sys.exit('AsusSMC.cpp tidak ditemukan')
+          p = files[0]
+          s = p.read_text()
+
+          if 'Asus X415' in s:
+              print('Patch sudah ada, dilewati:', p)
+              sys.exit(0)
+
+          old1 = '        case 0xC6:\n        case 0xC7: // ALS Notifcations\n'
+          new1 = '        case 0xC6: // ALS Notifcations\n'
+          old2 = '        case 0xC4: // Keyboard Backlight Up\n'
+          new2 = old2 + '        case 0xC7: // Asus X415: DSDT (KBLU) sends 0xC7 for the keyboard backlight key\n'
+
+          if old1 not in s or old2 not in s:
+              sys.exit('Potongan kode asli tidak cocok; versi repo mungkin berbeda dari yang dipatch')
+
+          p.write_text(s.replace(old1, new1).replace(old2, new2))
+          print('Patch diterapkan ke', p)
+          EOF
+          git diff --stat
+
+      - name: Ambil MacKernelSDK
+        run: git clone --depth 1 https://github.com/acidanthera/MacKernelSDK
+
+      - name: Build Lilu (Debug) dan salin ke folder proyek
+        run: |
+          git clone --depth 1 https://github.com/acidanthera/Lilu.git /tmp/Lilu
+          cd /tmp/Lilu
+          git clone --depth 1 https://github.com/acidanthera/MacKernelSDK
+          xcodebuild -jobs 1 -configuration Debug CODE_SIGNING_ALLOWED=NO
+          cp -R build/Debug/Lilu.kext "$GITHUB_WORKSPACE/"
+
+      - name: Build VirtualSMC (Debug) dan salin ke folder proyek
+        run: |
+          git clone --depth 1 https://github.com/acidanthera/VirtualSMC.git /tmp/VirtualSMC
+          cd /tmp/VirtualSMC
+          git clone --depth 1 https://github.com/acidanthera/MacKernelSDK
+          cp -R "$GITHUB_WORKSPACE/Lilu.kext" .
+          xcodebuild -jobs 1 -configuration Debug CODE_SIGNING_ALLOWED=NO
+          cp -R build/Debug/VirtualSMC.kext "$GITHUB_WORKSPACE/"
+
+      - name: Build AsusSMC (Release)
+        run: |
+          xcodebuild -jobs 1 -alltargets -configuration Release CODE_SIGNING_ALLOWED=NO
+
+      - name: Kumpulkan hasil build
+        run: |
+          mkdir -p out
+          find build/Release -maxdepth 1 \( -name "*.kext" -o -name "*.app" \) -exec cp -R {} out/ \;
+          ls -la out
+          cd out && zip -qry ../AsusSMC-X415-Release.zip .
+
+      - name: Unggah artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AsusSMC-X415-Release
+          path: AsusSMC-X415-Release.zip
