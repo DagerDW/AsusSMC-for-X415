@@ -14,11 +14,11 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Tampilkan struktur repo (untuk debugging)
+      - name: Info Xcode dan struktur repo
         run: |
           xcodebuild -version
-          find . -maxdepth 2 \( -name "*.xcodeproj" -o -name "*.xcworkspace" \)
           ls -la
+          ls -la Scripts
 
       - name: Terapkan patch 0xC7 (Fn backlight naik di X415)
         run: |
@@ -48,39 +48,37 @@ jobs:
           EOF
           git diff --stat
 
-      - name: Ambil MacKernelSDK
-        run: git clone --depth 1 https://github.com/acidanthera/MacKernelSDK
-
-      - name: Build Lilu (Debug) dan salin ke folder proyek
+      # Sama seperti CI upstream (.travis.yml): MacKernelSDK dulu, lalu bootstrap.sh
+      # milik repo yang mengambil dan membangun Lilu serta SDK VirtualSMC.
+      - name: Siapkan dependensi (MacKernelSDK + Scripts/bootstrap.sh)
         run: |
-          git clone --depth 1 https://github.com/acidanthera/Lilu.git /tmp/Lilu
-          cd /tmp/Lilu
           git clone --depth 1 https://github.com/acidanthera/MacKernelSDK
-          xcodebuild -jobs 1 -configuration Debug CODE_SIGNING_ALLOWED=NO
-          cp -R build/Debug/Lilu.kext "$GITHUB_WORKSPACE/"
-
-      - name: Build VirtualSMC (Debug) dan salin ke folder proyek
-        run: |
-          git clone --depth 1 https://github.com/acidanthera/VirtualSMC.git /tmp/VirtualSMC
-          cd /tmp/VirtualSMC
-          git clone --depth 1 https://github.com/acidanthera/MacKernelSDK
-          cp -R "$GITHUB_WORKSPACE/Lilu.kext" .
-          xcodebuild -jobs 1 -configuration Debug CODE_SIGNING_ALLOWED=NO
-          cp -R build/Debug/VirtualSMC.kext "$GITHUB_WORKSPACE/"
+          src=$(cat Scripts/bootstrap.sh) && eval "$src" || exit 1
+          ls -la
 
       - name: Build AsusSMC (Release)
         run: |
-          xcodebuild -jobs 1 -alltargets -configuration Release CODE_SIGNING_ALLOWED=NO
+          set -o pipefail
+          xcodebuild -jobs 1 -configuration Release CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log
 
-      - name: Kumpulkan hasil build
+      - name: Daftar hasil build
         run: |
-          mkdir -p out
-          find build/Release -maxdepth 1 \( -name "*.kext" -o -name "*.app" \) -exec cp -R {} out/ \;
-          ls -la out
-          cd out && zip -qry ../AsusSMC-X415-Release.zip .
+          find build -maxdepth 3 \( -name "*.kext" -o -name "*.zip" -o -name "*.app" \)
 
-      - name: Unggah artifact
+      - name: Unggah hasil build
         uses: actions/upload-artifact@v4
         with:
           name: AsusSMC-X415-Release
-          path: AsusSMC-X415-Release.zip
+          path: |
+            build/Release/*.zip
+            build/Release/*.kext
+            build/Release/*.app
+          if-no-files-found: warn
+
+      - name: Unggah log (jika gagal)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
