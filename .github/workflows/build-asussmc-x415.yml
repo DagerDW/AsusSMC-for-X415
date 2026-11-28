@@ -61,6 +61,14 @@ jobs:
           set -o pipefail
           xcodebuild -jobs 1 -configuration Release CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log
 
+      - name: Tampilkan error build (jika gagal)
+        if: failure()
+        run: |
+          echo "===== Baris error ====="
+          grep -nE "error:|BUILD FAILED|FAILED|ld: " build.log | head -60 || true
+          echo "===== 40 baris terakhir ====="
+          tail -n 40 build.log
+
       - name: Daftar hasil build
         run: |
           find build -maxdepth 3 \( -name "*.kext" -o -name "*.zip" -o -name "*.app" \)
