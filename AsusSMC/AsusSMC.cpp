@@ -545,6 +545,7 @@ void AsusSMC::handleMessage(int code) {
 
         case 0xC6:
         case 0xC7: // ALS Notifcations
+        case 0xC6:
             // ignore
             break;
 
@@ -555,6 +556,7 @@ void AsusSMC::handleMessage(int code) {
             break;
 
         case 0xC4: // Keyboard Backlight Up
+        case 0xC7:
             if (hasKeyboardBacklight) {
                 dispatchTCReport(kHIDUsage_AV_TopCase_IlluminationUp);
             }
