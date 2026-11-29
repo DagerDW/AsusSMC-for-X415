@@ -32,29 +32,47 @@ jobs:
       - name: Terapkan patch 0xC7 (Fn backlight naik di X415)
         run: |
           python3 - <<'EOF'
-          import pathlib, sys
+          import pathlib, re, sys
 
           files = list(pathlib.Path('.').rglob('AsusSMC.cpp'))
           if not files:
               sys.exit('AsusSMC.cpp tidak ditemukan')
           p = files[0]
-          s = p.read_text()
+          lines = p.read_text().split('\n')
 
-          if 'Asus X415' in s:
-              print('Patch sudah ada, dilewati:', p)
-              sys.exit(0)
+          # 1. Hapus semua label 'case 0xC7:' (apa pun komentarnya)
+          lines = [l for l in lines if not re.match(r'\s*case 0xC7:', l)]
 
-          old1 = '        case 0xC6:\n        case 0xC7: // ALS Notifcations\n'
-          new1 = '        case 0xC6: // ALS Notifcations\n'
-          old2 = '        case 0xC4: // Keyboard Backlight Up\n'
-          new2 = old2 + '        case 0xC7: // Asus X415: DSDT (KBLU) sends 0xC7 for the keyboard backlight key\n'
+          # 2. Sisakan hanya satu label 'case 0xC6:'
+          seen = False
+          out = []
+          for l in lines:
+              if re.match(r'\s*case 0xC6:', l):
+                  if seen:
+                      continue
+                  seen = True
+              out.append(l)
+          lines = out
 
-          if old1 not in s or old2 not in s:
-              sys.exit('Potongan kode asli tidak cocok; versi repo mungkin berbeda dari yang dipatch')
+          # 3. Tambahkan 'case 0xC7:' tepat setelah 'case 0xC4:' (Keyboard Backlight Up)
+          idx = [i for i, l in enumerate(lines) if re.match(r'\s*case 0xC4:', l)]
+          if len(idx) != 1:
+              sys.exit('case 0xC4 tidak ditemukan tepat satu kali: %d' % len(idx))
+          i = idx[0]
+          indent = re.match(r'\s*', lines[i]).group(0)
+          lines.insert(i + 1, indent + 'case 0xC7: // Asus X415: DSDT (KBLU) sends 0xC7 for the keyboard backlight key')
 
-          p.write_text(s.replace(old1, new1).replace(old2, new2))
-          print('Patch diterapkan ke', p)
+          text = '\n'.join(lines)
+          p.write_text(text)
+
+          n6 = len(re.findall(r'case 0xC6:', text))
+          n7 = len(re.findall(r'case 0xC7:', text))
+          print('Patch diterapkan ke', p, '| case 0xC6:', n6, '| case 0xC7:', n7)
+          if n7 != 1 or n6 > 1:
+              sys.exit('Jumlah label case tidak sesuai')
           EOF
+          echo "===== Label case 0xC* di file hasil patch ====="
+          grep -n "case 0xC" "$(find . -name AsusSMC.cpp | head -1)"
           git diff --stat
 
       # Sama seperti CI upstream: MacKernelSDK dulu, lalu bootstrap.sh milik repo
